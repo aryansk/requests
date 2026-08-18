@@ -52,7 +52,16 @@ class MockRequest:
         return self.type
 
     def get_host(self) -> str:
-        return urlparse(self._r.url).netloc
+        # Strip userinfo from netloc so cookie matching works against the
+        # bare host, per RFC 3986 §3.2 and RFC 6265 §5.1.3.  When a URL
+        # contains credentials (e.g. http://user:pw@host/), cookielib would
+        # otherwise try to match against "user:pw@host" and find nothing.
+        # (#7605)
+        parsed = urlparse(self._r.url)
+        netloc = parsed.netloc
+        if "@" in netloc:
+            netloc = netloc.rsplit("@", 1)[1]
+        return netloc
 
     def get_origin_req_host(self) -> str:
         return self.get_host()
