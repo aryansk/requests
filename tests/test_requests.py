@@ -2,9 +2,11 @@
 
 import collections
 import contextlib
+import errno
 import io
 import json
 import os
+import pathlib
 import pickle
 import re
 import tempfile
@@ -968,27 +970,74 @@ class TestRequests:
 
     def test_invalid_ca_certificate_path(self, httpbin_secure):
         INVALID_PATH = "/garbage"
-        with pytest.raises(IOError) as e:
+        with pytest.raises(FileNotFoundError) as e:
             requests.get(httpbin_secure(), verify=INVALID_PATH)
+        assert isinstance(e.value, OSError)
+        assert e.value.errno == errno.ENOENT
+        assert (
+            e.value.args[1]
+            == "Could not find a suitable TLS CA certificate bundle, invalid path"
+        )
+        assert e.value.filename == INVALID_PATH
         assert (
             str(e.value)
-            == f"Could not find a suitable TLS CA certificate bundle, invalid path: {INVALID_PATH}"
+            == f"[Errno {errno.ENOENT}] Could not find a suitable TLS CA certificate bundle, invalid path: '{INVALID_PATH}'"
         )
 
     def test_invalid_ssl_certificate_files(self, httpbin_secure):
         INVALID_PATH = "/garbage"
-        with pytest.raises(IOError) as e:
+        with pytest.raises(FileNotFoundError) as e:
             requests.get(httpbin_secure(), cert=INVALID_PATH)
+        assert isinstance(e.value, OSError)
+        assert e.value.errno == errno.ENOENT
+        assert (
+            e.value.args[1] == "Could not find the TLS certificate file, invalid path"
+        )
+        assert e.value.filename == INVALID_PATH
         assert (
             str(e.value)
-            == f"Could not find the TLS certificate file, invalid path: {INVALID_PATH}"
+            == f"[Errno {errno.ENOENT}] Could not find the TLS certificate file, invalid path: '{INVALID_PATH}'"
         )
 
-        with pytest.raises(IOError) as e:
+        with pytest.raises(FileNotFoundError) as e:
             requests.get(httpbin_secure(), cert=(".", INVALID_PATH))
+        assert isinstance(e.value, OSError)
+        assert e.value.errno == errno.ENOENT
+        assert e.value.args[1] == "Could not find the TLS key file, invalid path"
+        assert e.value.filename == INVALID_PATH
         assert str(e.value) == (
-            f"Could not find the TLS key file, invalid path: {INVALID_PATH}"
+            f"[Errno {errno.ENOENT}] Could not find the TLS key file, invalid path: '{INVALID_PATH}'"
         )
+
+    def test_invalid_ssl_certificate_files_with_pathlike(self, httpbin_secure):
+        # pathlib.Path inputs should also raise FileNotFoundError with str(filename)
+        INVALID_PATH = pathlib.Path("/garbage-pathlib")
+        with pytest.raises(FileNotFoundError) as e:
+            requests.get(httpbin_secure(), verify=INVALID_PATH)
+        assert isinstance(e.value, FileNotFoundError)
+        assert isinstance(e.value, OSError)
+        assert e.value.errno == errno.ENOENT
+        assert e.value.filename == str(INVALID_PATH)
+
+        with pytest.raises(FileNotFoundError) as e:
+            requests.get(httpbin_secure(), cert=INVALID_PATH)
+        assert e.value.filename == str(INVALID_PATH)
+        assert e.value.errno == errno.ENOENT
+
+        # key file missing with Path objects: cert file exists, key missing
+        with tempfile.NamedTemporaryFile(delete=False) as tmp:
+            tmp_path = pathlib.Path(tmp.name)
+        try:
+            with pytest.raises(FileNotFoundError) as e:
+                requests.get(httpbin_secure(), cert=(tmp_path, INVALID_PATH))
+            assert e.value.filename == str(INVALID_PATH)
+            assert e.value.errno == errno.ENOENT
+            assert isinstance(e.value, OSError)
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
     @pytest.mark.parametrize(
         "env, expected",
